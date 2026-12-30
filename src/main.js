@@ -216,6 +216,7 @@ async function initializeNova() {
       {
         n_ctx: SETTINGS.n_ctx,
         n_threads: SETTINGS.n_threads,
+        n_gpu_layers: 0, // Run on CPU to avoid GPU memory allocation failures.
         jinja: true
       }
     );
