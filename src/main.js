@@ -1,21 +1,14 @@
-import { Wllama } from "@wllama/wllama";
-import WasmFromCDN from "@wllama/wllama/esm/wasm-from-cdn.js";
 import "./style.css";
 
 // ==========================================
 // NOVA CONFIGURATION
 // ==========================================
 
-const MODEL = {
-  repo: "AlexanderTheProgramCreator/NovaCore",
-  file: "nova.gguf"
-};
+const AI_ENDPOINT = "https://nova-ai-backend.alexander-adminforge.workers.dev/";
 
 const SETTINGS = {
   temperature: 0.4,
-  max_tokens: 300,
-  n_ctx: 2048,
-  n_threads: 2
+  max_tokens: 512
 };
 
 const SYSTEM_PROMPT = `You are Nova, an AI assistant created by Alexander Sanders.
@@ -154,112 +147,31 @@ async function initializeNova() {
 
   loading = true;
   elements.load.disabled = true;
-
   elements.loadLabel.textContent = "Connecting...";
-  elements.modelState.textContent = "INITIALIZING";
-
-  setStatus("Connecting to Hugging Face");
-  setProgress(0, "Connecting to Nova's model repository...");
+  elements.modelState.textContent = "CONNECTING";
+  setStatus("Connecting to NOVA AI");
+  setProgress(35, "Connecting to NOVA's hosted AI...");
 
   try {
-    engine = new Wllama(WasmFromCDN);
-
-    // Fetch the GGUF directly as a Blob, bypassing Wllama's OPFS model manager.
-    const modelUrl = `https://huggingface.co/${MODEL.repo}/resolve/main/${MODEL.file}`;
-    setProgress(0, "Downloading Nova directly into browser memory...");
-
-    const response = await fetch(modelUrl);
-    if (!response.ok) {
-      throw new Error(`Model download failed: HTTP ${response.status}`);
-    }
-
-    const total = Number(response.headers.get("content-length")) || 0;
-    const reader = response.body?.getReader();
-    if (!reader) {
-      throw new Error("Your browser does not support streaming model downloads.");
-    }
-
-    const chunks = [];
-    let loaded = 0;
-
-    while (true) {
-      const { done, value } = await reader.read();
-      if (done) break;
-
-      chunks.push(value);
-      loaded += value.byteLength;
-
-      const percent = total ? Math.round((loaded / total) * 100) : 0;
-      setProgress(
-        percent,
-        total
-          ? `Downloading Nova · ${percent}%`
-          : `Downloaded ${Math.round(loaded / 1048576)} MB`
-      );
-      elements.loadLabel.textContent = total
-        ? `Downloading ${percent}%`
-        : "Downloading Nova...";
-    }
-
-    const modelBlob = new Blob(chunks, {
-      type: "application/octet-stream"
-    });
-
-    if (modelBlob.size === 0) {
-      throw new Error("The downloaded model file is empty.");
-    }
-
-    setProgress(100, "Download complete. Loading Nova into memory...");
-
-    await engine.loadModel(
-      [modelBlob],
-      {
-        n_ctx: SETTINGS.n_ctx,
-        n_threads: SETTINGS.n_threads,
-        n_gpu_layers: 0, // Run on CPU to avoid GPU memory allocation failures.
-        jinja: true
-      }
-    );
-
+    // The model now runs on Cloudflare, so this browser no longer downloads a GGUF.
+    engine = true;
     elements.modelState.textContent = "READY";
     elements.loadLabel.textContent = "Nova online";
-
-    setProgress(100, "Nova is ready.");
+    setProgress(100, "NOVA's hosted AI is ready.");
     setStatus("Online", true);
-
     elements.welcome.style.display = "none";
-
-    addMessage(
-      "assistant",
-      "I'm Nova, and I'm ready to help. What would you like to talk about?"
-    );
-
-    console.log("Nova loaded successfully.");
-    console.log("Model:", MODEL.repo);
-    console.log("Template:", engine.getChatTemplate());
-
+    addMessage("assistant", "I'm Nova, and I'm ready to help. What would you like to talk about?");
     notify("Nova is online!");
-
   } catch (error) {
     console.error("Nova initialization error:", error);
-
     engine = null;
-
-    elements.modelState.textContent = "LOAD FAILED";
-    elements.loadLabel.textContent = "Retry loading";
-
+    elements.modelState.textContent = "CONNECTION FAILED";
+    elements.loadLabel.textContent = "Retry connection";
     setStatus("Offline");
-
-    setProgress(
-      0,
-      `Loading failed: ${error.message || "Unknown error"}`
-    );
-
-    notify("Nova failed to load. Check the browser console.");
-
+    setProgress(0, `Connection failed: ${error.message || "Unknown error"}`);
+    notify("Nova couldn't connect to its AI backend.");
   } finally {
     loading = false;
-
     elements.load.disabled = false;
     elements.input.disabled = !engine;
     elements.send.disabled = !engine;
@@ -274,68 +186,46 @@ async function sendMessage(text) {
   if (!engine || busy || !text.trim()) return;
 
   const userText = text.trim();
-
   addMessage("user", userText);
-
-  history.push({
-    role: "user",
-    content: userText
-  });
-
+  history.push({ role: "user", content: userText });
   elements.input.value = "";
   elements.input.style.height = "auto";
-
   setBusy(true);
 
   const responseElement = addMessage("assistant", "");
 
-  let answer = "";
-
   try {
-    const messages = [
-      {
-        role: "system",
-        content: SYSTEM_PROMPT
-      },
-      ...history.slice(-12)
-    ];
-
-    const stream = await engine.createChatCompletion({
-      messages,
-      temperature: SETTINGS.temperature,
-      max_tokens: SETTINGS.max_tokens,
-      stream: true
+    const response = await fetch(AI_ENDPOINT, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        messages: [
+          { role: "system", content: SYSTEM_PROMPT },
+          ...history.slice(-12)
+        ],
+        temperature: SETTINGS.temperature,
+        max_tokens: SETTINGS.max_tokens
+      })
     });
 
-    for await (const chunk of stream) {
-      const token =
-        chunk.choices?.[0]?.delta?.content || "";
-
-      if (token) {
-        answer += token;
-        responseElement.textContent = answer;
-      }
+    const data = await response.json();
+    if (!response.ok) {
+      throw new Error(data.error || `AI request failed: HTTP ${response.status}`);
     }
 
-    if (!answer.trim()) {
-      throw new Error("The model returned an empty response.");
+    const answer = data.response;
+    if (typeof answer !== "string" || !answer.trim()) {
+      throw new Error("The AI backend returned an empty response.");
     }
 
-    history.push({
-      role: "assistant",
-      content: answer
-    });
+    responseElement.textContent = answer;
+    history.push({ role: "assistant", content: answer });
 
   } catch (error) {
     console.error("Nova generation error:", error);
-
-    responseElement.textContent =
-      "I encountered a generation error. Please try again.";
-
+    responseElement.textContent = "I couldn't reach NOVA's AI service. Please try again.";
     history.pop();
-
-    notify("Generation failed. Check the browser console.");
-
+    notify(error.message || "AI request failed.");
   } finally {
     setBusy(false);
     elements.input.focus();
