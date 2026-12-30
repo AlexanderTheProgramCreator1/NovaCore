@@ -164,32 +164,59 @@ async function initializeNova() {
   try {
     engine = new Wllama(WasmFromCDN);
 
-    await engine.loadModelFromHF(
-      {
-        repo: MODEL.repo,
-        file: MODEL.file
-      },
+    // Fetch the GGUF directly as a Blob, bypassing Wllama's OPFS model manager.
+    const modelUrl = `https://huggingface.co/${MODEL.repo}/resolve/main/${MODEL.file}`;
+    setProgress(0, "Downloading Nova directly into browser memory...");
+
+    const response = await fetch(modelUrl);
+    if (!response.ok) {
+      throw new Error(`Model download failed: HTTP ${response.status}`);
+    }
+
+    const total = Number(response.headers.get("content-length")) || 0;
+    const reader = response.body?.getReader();
+    if (!reader) {
+      throw new Error("Your browser does not support streaming model downloads.");
+    }
+
+    const chunks = [];
+    let loaded = 0;
+
+    while (true) {
+      const { done, value } = await reader.read();
+      if (done) break;
+
+      chunks.push(value);
+      loaded += value.byteLength;
+
+      const percent = total ? Math.round((loaded / total) * 100) : 0;
+      setProgress(
+        percent,
+        total
+          ? `Downloading Nova · ${percent}%`
+          : `Downloaded ${Math.round(loaded / 1048576)} MB`
+      );
+      elements.loadLabel.textContent = total
+        ? `Downloading ${percent}%`
+        : "Downloading Nova...";
+    }
+
+    const modelBlob = new Blob(chunks, {
+      type: "application/octet-stream"
+    });
+
+    if (modelBlob.size === 0) {
+      throw new Error("The downloaded model file is empty.");
+    }
+
+    setProgress(100, "Download complete. Loading Nova into memory...");
+
+    await engine.loadModel(
+      [modelBlob],
       {
         n_ctx: SETTINGS.n_ctx,
         n_threads: SETTINGS.n_threads,
-        jinja: true,
-        useCache: false, // Avoid OPFS storage writes that can exceed browser quota.
-
-        progressCallback: ({ loaded, total }) => {
-          const percent = total
-            ? Math.round((loaded / total) * 100)
-            : 0;
-
-          setProgress(
-            percent,
-            total
-              ? `Downloading Nova · ${percent}%`
-              : "Downloading Nova..."
-          );
-
-          elements.loadLabel.textContent =
-            `Downloading ${percent}%`;
-        }
+        jinja: true
       }
     );
 
