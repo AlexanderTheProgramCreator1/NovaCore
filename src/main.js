@@ -173,7 +173,7 @@ async function initializeNova() {
         n_ctx: SETTINGS.n_ctx,
         n_threads: SETTINGS.n_threads,
         jinja: true,
-        useCache: true,
+        useCache: false, // Avoid OPFS storage writes that can exceed browser quota.
 
         progressCallback: ({ loaded, total }) => {
           const percent = total
